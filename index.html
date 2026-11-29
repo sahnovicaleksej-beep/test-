@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Видеосвязь через Firebase</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body{font-family:sans-serif;background:#111;color:#eee;max-width:760px;margin:0 auto;padding:16px}
+  input,button{font-size:15px;padding:8px;border-radius:8px;border:1px solid #444;background:#1e1e1e;color:#eee}
+  button{cursor:pointer;background:#2b6cb0;border:none}
+  button.danger{background:#b02b2b}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+  video{width:100%;max-width:360px;background:#000;border-radius:10px}
+  .peer{border:1px solid #333;border-radius:10px;padding:8px;margin-top:10px}
+  #log{color:#8f8;font-family:monospace;font-size:13px;white-space:pre-wrap}
+  .err{color:#f88}
+</style>
+</head>
+<body>
+<h1>📹 Видеосвязь</h1>
+
+<div id="join">
+  <div class="row">
+    <input id="roomCode" placeholder="код комнаты (например, party-2024)" style="flex:1">
+  </div>
+  <div class="row">
+    <button onclick="createRoom()">🎲 Создать комнату</button>
+    <button onclick="joinRoom()">🚪 Войти</button>
+  </div>
+  <p style="color:#888;font-size:13px">Создашь комнату — код появится в поле и в ссылке. Второй человек открывает эту же страницу на своём устройстве и входит с тем же кодом.</p>
+</div>
+
+<div id="call" style="display:none">
+  <div class="row">
+    <b id="roomTitle"></b>
+    <button class="danger" onclick="leave()">Выйти</button>
+  </div>
+  <div class="row">
+    <div>
+      <p>Я:</p>
+      <video id="myVideo" muted autoplay playsinline></video>
+      <p style="font-size:13px;color:#888">Отправляю кусочки каждые 2 сек</p>
+    </div>
+    <div id="peersBox" style="flex:1">
+      <p>Собеседники:</p>
+      <div id="peers">Пока никого…</div>
+    </div>
+  </div>
+</div>
+
+<pre id="log"></pre>
+
+<script>
+'use strict';
+const DB = 'https://my-world-f590e-default-rtdb.firebaseio.com';
+
+let room = null, myId = null, myName = null;
+let recorder = null, chunkIndex = 0;
+let receivers = {}; // peerId -> состояние приёмника
+let alive = true;
+
+const logEl = document.getElementById('log');
+function log(m, isErr){
+  const d = document.createElement('div');
+  if (isErr) d.className = 'err';
+  d.textContent = m;
+  logEl.appendChild(d);
+  console.log(m);
+}
+
+// ---------- base64 ----------
+const toB64 = blob => new Promise(res => {
+  const r = new FileReader();
+  r.onload = () => res(r.result.split(',')[1]);
+  r.readAsDataURL(blob);
+});
+function fromB64(b){
+  const bin = atob(b), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return u;
+}
+
+// ---------- комнаты ----------
+function createRoom(){
+  const code = 'room-' + Math.random().toString(36).slice(2, 8);
+  document.getElementById('roomCode').value = code;
+  log('Комната создана: ' + code + '. Отправь другу ссылку: ' + location.href.split('?')[0] + '?room=' + code);
+  joinRoom();
+}
+
+async function joinRoom(){
+  const code = document.getElementById('roomCode').value.trim().toLowerCase().replace(/[^a-z0-9\-]/g,'-');
+  if (!code) return alert('Введи код комнаты');
+  room = code;
+  myId = 'p' + Math.random().toString(36).slice(2, 10);
+  myName = 'Гость-' + myId.slice(1, 5);
+  alive = true;
+
+  // ссылка ?room= подставляет код автоматически
+  const urlRoom = new URLSearchParams(location.search).get('room');
+  if (urlRoom && !document.getElementById('roomCode').value) room = urlRoom;
+
+  document.getElementById('join').style.display = 'none';
+  document.getElementById('call').style.display = 'block';
+  document.getElementById('roomTitle').textContent = 'Комната: ' + room;
+
+  await fetch(DB + '/rooms/' + room + '/peers/' + myId + '.json', {
+    method: 'PUT',
+    body: JSON.stringify({ name: myName, ts: Date.now() })
+  });
+
+  log('✓ Вы вошли как ' + myName + ' (' + myId + ')');
+  startHeartbeat();
+  startCamera();
+  pollPeers();
+}
+
+async function leave(){
+  alive = false;
+  if (recorder && recorder.state !== 'inactive') recorder.stop();
+  const tracks = document.getElementById('myVideo').srcObject;
+  if (tracks) tracks.getTracks().forEach(t => t.stop());
+  await fetch(DB + '/rooms/' + room + '/peers/' + myId + '.json', { method: 'DELETE' });
+  location.href = location.pathname; // выходим из комнаты
+}
+
+// ---------- камера и отправка кусочков ----------
+async function startCamera(){
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640 }, audio: true });
+    document.getElementById('myVideo').srcObject = stream;
+    recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+    chunkIndex = 0;
+
+    recorder.ondataavailable = async e => {
+      if (!e.data.size) return;
+      const b64 = await toB64(e.data);
+      const base = DB + '/rooms/' + room + '/streams/' + myId;
+      try {
+        if (chunkIndex === 0) {
+          // первый кусочек = «шапка» видео, её складываем отдельно
+          await fetch(base + '/init.json', { method: 'PUT', body: JSON.stringify(b64) });
+        }
+        const key = String(chunkIndex).padStart(10, '0');
+        await fetch(base + '/c/' + key + '.json', { method: 'PUT', body: JSON.stringify(b64) });
+        await fetch(base + '/count.json', { method: 'PUT', body: chunkIndex + 1 });
+        chunkIndex++;
+      } catch (err) { log('✗ Ошибка отправки кусочка: ' + err.message, true); }
+    };
+
+    recorder.start(2000); // кусочек каждые 2 секунды
+    log('📹 Камера включена, запись пошла');
+  } catch (err) {
+    log('✗ Нет доступа к камере/микрофону: ' + err.message, true);
+    alert('Нужно разрешить доступ к камере и микрофону. Без этого показывать нечего.');
+  }
+}
+
+// ---------- список участников ----------
+async function startHeartbeat(){
+  while (alive) {
+    fetch(DB + '/rooms/' + room + '/peers/' + myId + '/ts.json', { method: 'PUT', body: Date.now() });
+    await new Promise(r => setTimeout(r, 5000));
+  }
+}
+
+async function pollPeers(){
+  while (alive) {
+    try {
+      const r = await fetch(DB + '/rooms/' + room + '/peers.json?x=' + Date.now()).then(r => r.json());
+      const box = document.getElementById('peers');
+      box.innerHTML = '';
+      for (const pid in r) {
+        if (pid === myId) continue;
+        if (Date.now() - (r[pid].ts || 0) > 20000) continue; // отвалился — не показываем
+        const d = document.createElement('div');
+        d.className = 'peer';
+        d.innerHTML = '<b>' + (r[pid].name || pid) + '</b> <span style="color:#888">(' + pid + ')</span>';
+        box.appendChild(d);
+        if (!receivers[pid]) startReceiver(pid);
+      }
+    } catch (err) { log('✗ Опрос участников: ' + err.message, true); }
+    await new Promise(r => setTimeout(r, 3000));
+  }
+}
+
+// ---------- приём и склейка кусочков ----------
+async function startReceiver(pid){
+  log('→ Подключаюсь к ' + pid + '…');
+  const st = { next: 0, sb: null, dead: false };
+  receivers[pid] = st;
+
+  const wrap = document.createElement('div');
+  wrap.className = 'peer';
+  wrap.innerHTML = '<b>' + pid + '</b> <span style="color:#888">— эфир</span>';
+  const v = document.createElement('video');
+  v.autoplay = true; v.playsInline = true;
+  wrap.appendChild(v);
+  document.getElementById('peersBox').appendChild(wrap);
+
+  const base = DB + '/rooms/' + room + '/streams/' + pid;
+
+  // ждём «шапку»
+  let initB64 = null;
+  for (let i = 0; i < 30 && alive; i++) {
+    initB64 = await fetch(base + '/init.json?x=' + Date.now()).then(r => r.json());
+    if (initB64) break;
+    await new Promise(r => setTimeout(r, 2000));
+  }
+  if (!initB64) { log('✗ У ' + pid + ' нет шапки видео', true); return; }
+
+  const ms = new MediaSource();
+  v.src = URL.createObjectURL(ms);
+
+  ms.addEventListener('sourceopen', async () => {
+    st.sb = ms.addSourceBuffer('video/webm; codecs="vp8,opus"');
+    try { st.sb.appendBuffer(fromB64(initB64)); }
+    catch (e) { log('✗ Шапка не встала: ' + e.message, true); }
+    st.next = 1;
+
+    // бесконечно тянем новые кусочки по порядку
+    while (alive && !st.dead) {
+      try {
+        const url = base + '/c.json?orderBy="$key"&startAt="' + String(st.next).padStart(10, '0') + '"&x=' + Date.now();
+        const chunks = await fetch(url).then(r => r.json());
+        if (chunks) {
+          for (const key of Object.keys(chunks).sort()) {
+            const n = parseInt(key, 10);
+            if (n < st.next) continue;
+            const buf = fromB64(chunks[key]);
+            // ждём, пока буфер примет данные
+            await new Promise(res => {
+              if (st.sb.buffered.length && st.sb.updating === false) { st.sb.appendBuffer(buf); st.sb.addEventListener('updateend', res, { once: true }); }
+              else st.sb.addEventListener('updateend', () => { st.sb.appendBuffer(buf); st.sb.addEventListener('updateend', res, { once: true }); }, { once: true });
+            });
+            st.next = n + 1;
+          }
+          // не даём отставанию расти бесконечно
+          if (v.buffered.length && v.buffered.end(v.buffered.length - 1) - v.currentTime > 8) {
+            v.currentTime = v.buffered.end(v.buffered.length - 1) - 1;
+          }
+          if (v.paused) v.play().catch(() => {});
+        }
+      } catch (err) { log('✗ Приём от ' + pid + ': ' + err.message, true); await new Promise(r => setTimeout(r, 3000)); }
+      await new Promise(r => setTimeout(r, 1500));
+    }
+  });
+}
+
+// ?room= из ссылки подставляем сразу
+window.addEventListener('load', () => {
+  const r = new URLSearchParams(location.search).get('room');
+  if (r) document.getElementById('roomCode').value = r;
+});
+</script>
+</body>
+</html>
