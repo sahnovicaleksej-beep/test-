@@ -1,0 +1,12 @@
+{
+  "name": "gta-crmp-multiplayer",
+  "version": "1.0.0",
+  "description": "GTA CRMP Multiplayer - браузерная мультиплеерная игра",
+  "main": "index.html",
+  "scripts": {
+    "build": "echo 'Static HTML project - no build required' && exit 0",
+    "start": "npx http-server -p 8080 -c-1"
+  },
+  "keywords": ["gta", "crmp", "multiplayer", "firebase"],
+  "license": "MIT"
+}

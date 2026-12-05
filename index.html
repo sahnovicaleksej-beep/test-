@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GTA CRMP - Multiplayer</title>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+    <!-- Экран авторизации -->
+    <div id="auth-screen" class="screen active">
+        <div class="auth-container">
+            <div class="auth-logo">
+                <h1>GTA CRMP</h1>
+                <p class="subtitle">Criminal Russia Multiplayer</p>
+            </div>
+            <div class="auth-tabs">
+                <button class="tab-btn active" data-tab="login">Вход</button>
+                <button class="tab-btn" data-tab="register">Регистрация</button>
+            </div>
+            <div id="login-form" class="auth-form active">
+                <input type="text" id="login-nickname" placeholder="Никнейм" maxlength="20">
+                <input type="password" id="login-password" placeholder="Пароль">
+                <button id="btn-login" class="btn-primary">Войти</button>
+            </div>
+            <div id="register-form" class="auth-form">
+                <input type="text" id="reg-nickname" placeholder="Никнейм (Name_Surname)" maxlength="20">
+                <input type="password" id="reg-password" placeholder="Пароль">
+                <input type="password" id="reg-password2" placeholder="Повторите пароль">
+                <select id="reg-skin">
+                    <option value="0">Скин: CJ (0)</option>
+                    <option value="1">Скин: Truth (1)</option>
+                    <option value="2">Скин: Maccer (2)</option>
+                    <option value="7">Скин: Police (7)</option>
+                    <option value="28">Скин: Military (28)</option>
+                </select>
+                <button id="btn-register" class="btn-primary">Зарегистрироваться</button>
+            </div>
+            <div id="auth-message" class="auth-message"></div>
+        </div>
+    </div>
+
+    <!-- Игровой экран -->
+    <div id="game-screen" class="screen">
+        <!-- HUD -->
+        <div id="hud">
+            <!-- Здоровье и броня -->
+            <div id="hud-stats">
+                <div class="stat-bar">
+                    <span class="stat-icon">❤️</span>
+                    <div class="bar-bg">
+                        <div id="health-bar" class="bar-fill health" style="width: 100%"></div>
+                    </div>
+                    <span id="health-text" class="stat-value">100</span>
+                </div>
+                <div class="stat-bar">
+                    <span class="stat-icon">🛡️</span>
+                    <div class="bar-bg">
+                        <div id="armor-bar" class="bar-fill armor" style="width: 0%"></div>
+                    </div>
+                    <span id="armor-text" class="stat-value">0</span>
+                </div>
+                <div class="stat-bar">
+                    <span class="stat-icon">🍔</span>
+                    <div class="bar-bg">
+                        <div id="hunger-bar" class="bar-fill hunger" style="width: 100%"></div>
+                    </div>
+                    <span id="hunger-text" class="stat-value">100</span>
+                </div>
+            </div>
+
+            <!-- Деньги и уровень -->
+            <div id="hud-info">
+                <div id="money-display">$<span id="player-money">0</span></div>
+                <div id="bank-display">🏦 $<span id="player-bank">0</span></div>
+                <div id="level-display">Ур. <span id="player-level">1</span> (<span id="player-exp">0</span>/<span id="player-exp-max">100</span>)</div>
+            </div>
+
+            <!-- Мини-карта -->
+            <div id="minimap">
+                <canvas id="minimap-canvas" width="200" height="200"></canvas>
+                <div id="minimap-player"></div>
+                <div id="minimap-zone">Центр города</div>
+            </div>
+
+            <!-- Спидометр (при вождении) -->
+            <div id="speedometer" class="hidden">
+                <div id="speed-value">0</div>
+                <div id="speed-unit">км/ч</div>
+                <div id="vehicle-name">-</div>
+                <div id="fuel-bar-container">
+                    <div id="fuel-bar" style="width: 100%"></div>
+                </div>
+                <div id="fuel-text">Топливо: 100%</div>
+            </div>
+        </div>
+
+        <!-- Игровой мир -->
+        <div id="game-world">
+            <canvas id="game-canvas"></canvas>
+        </div>
+
+        <!-- Чат -->
+        <div id="chat-container">
+            <div id="chat-messages"></div>
+            <div id="chat-input-container">
+                <input type="text" id="chat-input" placeholder="Нажмите T для чата..." maxlength="128">
+                <div id="chat-hint">T - чат | F - сесть в авто | E - действие</div>
+            </div>
+        </div>
+
+        <!-- Список игроков -->
+        <div id="player-list" class="hidden">
+            <div class="panel-header">
+                <h3>Игроки онлайн: <span id="online-count">0</span></h3>
+                <button id="close-playerlist" class="close-btn">×</button>
+            </div>
+            <div id="player-list-content"></div>
+        </div>
+
+        <!-- Спидометр / Таб -->
+        <div id="tab-panel" class="hidden">
+            <div class="panel-header">
+                <h3>Таблица игроков</h3>
+            </div>
+            <table id="tab-table">
+                <thead>
+                    <tr>
+                        <th>ID</th>
+                        <th>Никнейм</th>
+                        <th>Уровень</th>
+                        <th>Пинг</th>
+                    </tr>
+                </thead>
+                <tbody id="tab-body"></tbody>
+            </table>
+        </div>
+
+        <!-- Меню действий -->
+        <div id="action-menu" class="hidden">
+            <div class="panel-header">
+                <h3>Действия</h3>
+                <button id="close-action" class="close-btn">×</button>
+            </div>
+            <div id="action-menu-content">
+                <button class="action-btn" data-action="heal">💊 Лечение ($500)</button>
+                <button class="action-btn" data-action="armor">🛡️ Броня ($1000)</button>
+                <button class="action-btn" data-action="food">🍔 Еда ($200)</button>
+                <button class="action-btn" data-action="bank">🏦 Банк</button>
+                <button class="action-btn" data-action="spawn">🔄 Спавн</button>
+                <button class="action-btn" data-action="skin">👤 Сменить скин</button>
+            </div>
+        </div>
+
+        <!-- Банк -->
+        <div id="bank-panel" class="hidden">
+            <div class="panel-header">
+                <h3>🏦 Банк</h3>
+                <button id="close-bank" class="close-btn">×</button>
+            </div>
+            <div class="bank-content">
+                <p>Баланс: $<span id="bank-balance">0</span></p>
+                <div class="bank-actions">
+                    <input type="number" id="bank-amount" placeholder="Сумма" min="1">
+                    <button id="bank-deposit" class="btn-primary">Внести</button>
+                    <button id="bank-withdraw" class="btn-primary">Снять</button>
+                    <button id="bank-transfer" class="btn-primary">Перевод</button>
+                </div>
+                <input type="text" id="bank-transfer-to" placeholder="Никнейм получателя" class="hidden">
+            </div>
+        </div>
+
+        <!-- Уведомления -->
+        <div id="notifications"></div>
+
+        <!-- Командная строка -->
+        <div id="command-hint" class="hidden">
+            <span>/help - помощь</span>
+        </div>
+    </div>
+
+    <!-- Скрипты -->
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+    <script src="js/config.js"></script>
+    <script src="js/auth.js"></script>
+    <script src="js/player.js"></script>
+    <script src="js/world.js"></script>
+    <script src="js/vehicles.js"></script>
+    <script src="js/chat.js"></script>
+    <script src="js/hud.js"></script>
+    <script src="js/minimap.js"></script>
+    <script src="js/commands.js"></script>
+    <script src="js/game.js"></script>
+</body>
+</html>
